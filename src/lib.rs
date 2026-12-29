@@ -12,6 +12,9 @@ pub struct Comparison {
     pub added_bytes: u64,
     pub removed_bytes: u64,
     pub elapsed_ms: u64,
+    /// Non-cryptographic CRC-32/ISO-HDLC checksums; absent in redacted results.
+    pub a_crc32: Option<u32>,
+    pub b_crc32: Option<u32>,
     /// Inclusive, zero-based bounds, or None for identical files.
     pub first_diff_offset: Option<u64>,
     pub last_diff_offset: Option<u64>,
@@ -46,6 +49,36 @@ const MAX_BUCKETS: u64 = 128;
 const MAX_RANGES: usize = 256;
 const MAX_SELECTABLE_RANGES: usize = 4096;
 const MAX_SAMPLE: usize = 32;
+
+// CRC-32/ISO-HDLC (reflected polynomial 0xEDB88320).
+// This table-based checksum detects ordinary corruption; it is not cryptographic
+// and collisions are possible. Comparison decisions still use actual bytes.
+const fn crc32_table() -> [u32; 256] {
+    let mut table = [0; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut v = i as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            v = if v & 1 == 1 {
+                (v >> 1) ^ 0xEDB88320
+            } else {
+                v >> 1
+            };
+            bit += 1;
+        }
+        table[i] = v;
+        i += 1;
+    }
+    table
+}
+const CRC32_TABLE: [u32; 256] = crc32_table();
+fn crc32_update(mut state: u32, bytes: &[u8]) -> u32 {
+    for &byte in bytes {
+        state = (state >> 8) ^ CRC32_TABLE[((state ^ u32::from(byte)) & 0xFF) as usize];
+    }
+    state
+}
 
 use std::{
     fs::{self, File, Metadata},
@@ -273,6 +306,8 @@ pub fn compare_with_limit(a: &Path, b: &Path, max_ranges: usize) -> io::Result<C
         added_bytes: 0,
         removed_bytes: 0,
         elapsed_ms: 0,
+        a_crc32: None,
+        b_crc32: None,
         first_diff_offset: None,
         last_diff_offset: None,
         longest_diff_run: 0,
@@ -287,12 +322,16 @@ pub fn compare_with_limit(a: &Path, b: &Path, max_ranges: usize) -> io::Result<C
     let mut last = Kind::Equal;
     let mut run_len = 0;
     let mut offset = 0u64;
+    let mut a_crc32 = u32::MAX;
+    let mut b_crc32 = u32::MAX;
     while offset < max_size {
         let n = (max_size - offset).min(BUFFER_SIZE as u64) as usize;
         let na = astamp.len.saturating_sub(offset).min(n as u64) as usize;
         let nb = bstamp.len.saturating_sub(offset).min(n as u64) as usize;
         af.read_exact(&mut left[..na])?;
         bf.read_exact(&mut right[..nb])?;
+        a_crc32 = crc32_update(a_crc32, &left[..na]);
+        b_crc32 = crc32_update(b_crc32, &right[..nb]);
         let common = na.min(nb);
         // Fast path: equal chunks need neither one-by-one counting nor run creation.
         if common > 0 && left[..common] == right[..common] {
@@ -356,16 +395,20 @@ pub fn compare_with_limit(a: &Path, b: &Path, max_ranges: usize) -> io::Result<C
     }
     verify_unchanged(a, &af, astamp)?;
     verify_unchanged(b, &bf, bstamp)?;
+    c.a_crc32 = Some(!a_crc32);
+    c.b_crc32 = Some(!b_crc32);
     c.ranges_truncated = c.ranges_total > c.ranges.len() as u64;
     c.elapsed_ms = now.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
     Ok(c)
 }
 
 impl Comparison {
-    /// Remove file names and all retained byte samples before serialization.
+    /// Remove file names, fingerprints, and all retained byte samples before serialization.
     /// Sizes, offsets and change distribution remain potentially sensitive.
     pub fn redact(&mut self) {
         self.redacted = true;
+        self.a_crc32 = None;
+        self.b_crc32 = None;
         self.a_name = "File A".into();
         self.b_name = "File B".into();
         for range in &mut self.ranges {
@@ -404,6 +447,18 @@ pub fn to_json(c: &Comparison) -> String {
     json_string(&mut s, &c.a_name);
     s.push_str(r#","b_name":"#);
     json_string(&mut s, &c.b_name);
+    s.push_str(r#","a_crc32":"#);
+    if let Some(crc) = c.a_crc32.filter(|_| !c.redacted) {
+        write!(s, r#""{crc:08X}""#).unwrap();
+    } else {
+        s.push_str("null");
+    }
+    s.push_str(r#","b_crc32":"#);
+    if let Some(crc) = c.b_crc32.filter(|_| !c.redacted) {
+        write!(s, r#""{crc:08X}""#).unwrap();
+    } else {
+        s.push_str("null");
+    }
     write!(s,r#","a_size":{},"b_size":{},"equal_bytes":{},"changed_bytes":{},"added_bytes":{},"removed_bytes":{},"elapsed_ms":{},"ranges_total":{},"max_ranges":{},"ranges_truncated":{},"first_diff_offset":{},"last_diff_offset":{},"longest_diff_run":{},"ranges":["#,
         c.a_size,c.b_size,c.equal_bytes,c.changed_bytes,c.added_bytes,c.removed_bytes,
         c.elapsed_ms,c.ranges_total,c.max_ranges,c.ranges_truncated,
@@ -860,6 +915,36 @@ mod tests {
         let same = compare_with_limit(&p, &p, 0).unwrap();
         assert!(!same.ranges_truncated);
         assert!(same.ranges.is_empty());
+    }
+    #[test]
+    fn crc32_known_vectors_and_redaction() {
+        let mut f = Fixture::new();
+        let a = f.file("vector.bin", b"123456789");
+        let b = f.file("empty.bin", b"");
+        let mut c = compare(&a, &b).unwrap();
+        assert_eq!((c.a_crc32, c.b_crc32), (Some(0xCBF43926), Some(0)));
+        let json = to_json(&c);
+        assert!(json.contains(r#""a_crc32":"CBF43926""#));
+        assert!(json.contains(r#""b_crc32":"00000000""#));
+        c.redact();
+        assert_eq!((c.a_crc32, c.b_crc32), (None, None));
+        let json = to_json(&c);
+        assert!(json.contains(r#""a_crc32":null"#));
+        assert!(json.contains(r#""b_crc32":null"#));
+        assert!(!json.contains("CBF43926"));
+    }
+
+    #[test]
+    fn crc32_streams_over_multiple_buffers_and_unequal_tails() {
+        // Independent expected values produced by independent bitwise reference implementation.
+        let mut f = Fixture::new();
+        let a: Vec<u8> = (0..150_000).map(|i| (i % 251) as u8).collect();
+        let b: Vec<u8> = (0..70_000).map(|i| (i % 127) as u8).collect();
+        let (p, q) = f.pair(&a, &b);
+        let c = compare_with_limit(&p, &q, 0).unwrap();
+        assert_eq!((c.a_crc32, c.b_crc32), (Some(0xEFEB8EB5), Some(0x06B9CFF0)));
+        let r = compare(&q, &p).unwrap();
+        assert_eq!((r.a_crc32, r.b_crc32), (c.b_crc32, c.a_crc32));
     }
     #[test]
     fn length_change_after_open_is_rejected() {

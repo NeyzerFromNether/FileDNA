@@ -12,6 +12,7 @@ FileDNA compares two regular files locally using a streaming Rust scanner and ge
 - Navigation, largest-first sorting, and filtering in a self-contained offline report.
 - Machine-readable JSON output; optional redacted snapshots without file names or byte samples.
 - JSON includes the first and last differing offsets (inclusive) and longest same-kind difference run across the entire file comparison, even when previews are truncated.
+- Streaming CRC32 checksums for both inputs (non-cryptographic, not proof of identity); suppressed in redacted reports.
 
 ![FileDNA synthetic comparison](docs/preview.png)
 
@@ -27,7 +28,7 @@ filedna.exe "old.bin" "new.bin" --redact --output share.html
 filedna.exe --check "old.bin" "new.bin"
 ```
 
-By default FileDNA creates a uniquely named report in the OS temporary directory and opens it in your default browser. A report contains filenames and byte samples; keep personal reports private. Use a new `.json` path for a machine-readable snapshot; JSON files are not auto-opened. `--redact` replaces both file names with generic labels and removes all sample bytes in HTML or JSON; sizes, ranges and byte distribution remain visible and may still be sensitive. Existing output files are never overwritten. On Windows, alternate data streams and device paths are rejected.
+By default FileDNA creates a uniquely named report in the OS temporary directory and opens it in your default browser. A report contains filenames and byte samples; keep personal reports private. Use a new `.json` path for a machine-readable snapshot; JSON files are not auto-opened. `--redact` replaces both file names with generic labels and removes all sample bytes and CRC32 checksums in HTML or JSON; sizes, ranges and byte distribution remain visible and may still be sensitive. Existing output files are never overwritten. On Windows, alternate data streams and device paths are rejected.
 
 For automation or CI, `--check` only prints `Identical` or `Different` and does not create a report. Its exit codes are 0 (identical), 1 (different), and 2 (error). Other commands return 0 on success or 2 on error.
 
