@@ -229,3 +229,73 @@ fn check_rejects_output_and_missing_paths() {
         .unwrap();
     assert_eq!(r.status.code(), Some(2));
 }
+
+fn run_with_input(args: &[&std::ffi::OsStr], input: &str) -> std::process::Output {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_filedna"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+#[test]
+fn one_filepath_prompts_for_candidate() {
+    let f = Fixture::new();
+    let a = f.0.join("a.bin");
+    let b = f.0.join("b.bin");
+    let out = f.0.join("drag-drop.json");
+    let output = run_with_input(
+        &[
+            a.as_os_str(),
+            "--output".as_ref(),
+            out.as_os_str(),
+            "--no-open".as_ref(),
+        ],
+        &format!("\"{}\"\n\n", b.display()),
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        fs::read_to_string(out)
+            .unwrap()
+            .contains(r#""changed_bytes":1"#)
+    );
+}
+#[test]
+fn wizard_can_choose_redaction_without_cli_flags() {
+    let f = Fixture::new();
+    let a = f.0.join("a.bin");
+    let b = f.0.join("b.bin");
+    let out = f.0.join("wizard.json");
+    let output = run_with_input(
+        &[
+            "--wizard".as_ref(),
+            "--output".as_ref(),
+            out.as_os_str(),
+            "--no-open".as_ref(),
+        ],
+        &format!("\"{}\"\n\"{}\"\ny\n\n", a.display(), b.display()),
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json = fs::read_to_string(out).unwrap();
+    assert!(json.contains(r#""redacted":true"#));
+    assert!(!json.contains("a.bin"));
+    assert!(!json.contains(r#""b_hex":"09""#));
+}

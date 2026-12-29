@@ -17,7 +17,7 @@ FileDNA compares two regular files locally using a streaming Rust scanner and ge
 
 ## Start
 
-Double-click the portable `filedna.exe` and enter two file paths, or run:
+Double-click the portable `filedna.exe` and enter two file paths, or drag one file onto the executable and enter the candidate path. The interactive terminal asks whether you want a redacted report. `--wizard` also enables this privacy prompt explicitly. Alternatively, run:
 
 ```powershell
 filedna.exe "old.bin" "new.bin"

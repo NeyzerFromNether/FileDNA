@@ -2,7 +2,7 @@ use filedna::{compare, to_json};
 use std::{
     env,
     fs::OpenOptions,
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     path::{Path, PathBuf},
     process::ExitCode,
     time::{SystemTime, UNIX_EPOCH},
@@ -13,7 +13,7 @@ const MARKER: &str = "/*__FILEDNA_DATA__*/null";
 
 fn help() {
     println!(
-        "FileDNA {} | Local binary comparison\n\nUSAGE:\n    filedna [file-a file-b] [--output report.html|report.json] [--redact] [--no-open]\n    filedna --check file-a file-b\n\n--check compares without creating a report: exit 0 identical, 1 different, 2 error.\nWithout paths, FileDNA prompts for two files. No inputs are modified.\n--redact omits filenames and byte samples. JSON outputs are not opened automatically.\nThe report stays local but can include sensitive byte samples.\nComparison is offset-aligned, not semantic or edit-distance based.",
+        "FileDNA {} | Local binary comparison\n\nUSAGE:\n    filedna [file-a file-b] [--output report.html|report.json] [--redact] [--no-open] [--wizard]\n    filedna --check file-a file-b\n\n--check compares without creating a report: exit 0 identical, 1 different, 2 error.\nWithout paths, FileDNA prompts for two files. With one path, it prompts for the candidate. --wizard prompts for privacy mode. No inputs are modified.\n--redact omits filenames and byte samples. JSON outputs are not opened automatically.\nThe report stays local but can include sensitive byte samples.\nComparison is offset-aligned, not semantic or edit-distance based.",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -51,6 +51,7 @@ fn parse() -> Result<Option<Options>, String> {
     let mut open = true;
     let mut redact = false;
     let mut check = false;
+    let mut wizard = false;
     let mut literal = false;
     while let Some(arg) = args.next() {
         if !literal && arg == "--" {
@@ -74,6 +75,10 @@ fn parse() -> Result<Option<Options>, String> {
             ));
             continue;
         }
+        if !literal && arg == "--wizard" {
+            wizard = true;
+            continue;
+        }
         if !literal && arg == "--check" {
             check = true;
             continue;
@@ -94,24 +99,46 @@ fn parse() -> Result<Option<Options>, String> {
             return Err("Supply exactly two files".into());
         }
     }
-    if check && (paths.len() != 2 || output.is_some() || redact) {
+    if check && (paths.len() != 2 || output.is_some() || redact || wizard) {
         return Err(
-            "--check requires two paths and cannot be combined with --output or --redact".into(),
+            "--check requires two paths and cannot be combined with --output, --redact, or --wizard".into(),
         );
     }
-    let interactive = paths.is_empty();
+    let interactive = paths.len() < 2 || wizard;
     if interactive {
         println!(
             "FILEDNA / BINARY DIFFERENCE EXPLORER\n\nSelect two files by entering their paths. Press Enter to cancel.\nA is original; B is candidate. The report stays local."
         );
-        let Some(a) = prompt("Original A")? else {
-            return Ok(None);
-        };
-        let Some(b) = prompt("Candidate B")? else {
-            return Ok(None);
-        };
-        paths.push(a);
-        paths.push(b);
+        if paths.is_empty() {
+            let Some(a) = prompt("Original A")? else {
+                return Ok(None);
+            };
+            paths.push(a);
+        }
+        if paths.len() == 1 {
+            let Some(b) = prompt("Candidate B")? else {
+                return Ok(None);
+            };
+            paths.push(b);
+        }
+        if !redact && (wizard || io::stdin().is_terminal()) {
+            loop {
+                print!("Hide file names and byte samples? [y/N] > ");
+                io::stdout().flush().map_err(|e| e.to_string())?;
+                let mut answer = String::new();
+                io::stdin()
+                    .read_line(&mut answer)
+                    .map_err(|e| e.to_string())?;
+                match answer.trim().to_ascii_lowercase().as_str() {
+                    "y" | "yes" => {
+                        redact = true;
+                        break;
+                    }
+                    "" | "n" | "no" => break,
+                    _ => println!("Enter y or n."),
+                }
+            }
+        }
     }
     if paths.len() != 2 {
         return Err("Supply exactly two files (or none for interactive mode)".into());
