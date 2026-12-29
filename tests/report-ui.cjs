@@ -57,3 +57,18 @@ let empty=fixture({...sample,a_size:0,b_size:0,equal_bytes:0,changed_bytes:0,add
 assert.equal(empty.E("status").textContent,"Identical");assert.equal(empty.E("match").textContent,"100%");assert.equal(empty.E("emptyInspector").hidden,false);assert.match(empty.E("emptyInspector").textContent,/identical/);assert.equal(empty.E("map").children[0].textContent,"Both files are empty");
 let capped=fixture({...sample,ranges_total:600,ranges_truncated:true});assert.match(capped.E("rangeFooter").textContent,/Only first 3 ranges retained/);
 console.log("PASS: embedding/CSP, filename injection, exact totals, byte samples/ASCII, filters, map selection, empty/capped snapshots, and "+geometry+" proportional bucket checks.");
+
+let nav=fixture(sample);
+assert.equal(nav.E("prevRange").disabled,true);
+assert.equal(nav.E("nextRange").disabled,false);
+nav.E("nextRange").fire("click");assert.match(nav.E("sampleOffset").textContent,/0x00000004/);
+nav.E("nextRange").fire("click");assert.equal(nav.E("nextRange").disabled,true);
+nav.E("prevRange").fire("click");assert.match(nav.E("sampleOffset").textContent,/0x00000004/);
+nav.E("sortRanges").value="length";nav.E("sortRanges").fire("change");
+assert.match(nav.E("rangeList").children[0].textContent,/0x00000004/);
+nav.E("sortRanges").value="offset";nav.E("sortRanges").fire("change");
+assert.match(nav.E("rangeList").children[0].textContent,/0x00000001/);
+let redacted=fixture({...sample,redacted:true,a_name:"File A",b_name:"File B",ranges:sample.ranges.map(r=>({...r,a_hex:"",b_hex:""}))});
+assert.equal(redacted.E("privacyBadge").hidden,false);
+assert.match(redacted.E("sampleNote").textContent,/redacted/i);
+assert.equal(redacted.E("hexA").children.length,0);

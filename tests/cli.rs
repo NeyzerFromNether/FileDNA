@@ -96,3 +96,85 @@ fn rejects_alternate_data_stream_paths_without_touching_input() {
     assert!(!ads.exists());
     assert_eq!(fs::read(a).unwrap(), [0, 1, 2, 3]);
 }
+
+#[test]
+fn redacted_json_preserves_counts_but_omits_names_and_samples() {
+    let f = Fixture::new();
+    let a = f.0.join("private-original.bin");
+    let b = f.0.join("private-candidate.bin");
+    fs::write(&a, b"secretA").unwrap();
+    fs::write(&b, b"secretB!").unwrap();
+    let out = f.0.join("report.json");
+    let result = Command::new(env!("CARGO_BIN_EXE_filedna"))
+        .args([&a, &b])
+        .arg("--redact")
+        .arg("--output")
+        .arg(&out)
+        .arg("--no-open")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let json = fs::read_to_string(&out).unwrap();
+    assert!(json.starts_with('{') && json.ends_with('}'));
+    assert!(json.contains(r#""redacted":true"#));
+    assert!(json.contains(r#""equal_bytes":6"#));
+    assert!(json.contains(r#""changed_bytes":1"#));
+    assert!(json.contains(r#""added_bytes":1"#));
+    assert!(!json.contains("private-"));
+    assert!(!json.contains(r#""a_hex":"41""#));
+    assert!(!json.contains(r#""b_hex":"42""#));
+    assert!(json.contains(r#""a_hex":"""#));
+    assert!(json.contains(r#""b_hex":"""#));
+}
+#[test]
+fn json_report_retains_normal_samples_and_refuses_overwrite() {
+    let f = Fixture::new();
+    let out = f.0.join("report.json");
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_filedna"))
+            .arg(f.0.join("a.bin"))
+            .arg(f.0.join("b.bin"))
+            .arg("--output")
+            .arg(&out)
+            .arg("--no-open")
+            .output()
+            .unwrap()
+    };
+    assert!(run().status.success());
+    let json = fs::read_to_string(&out).unwrap();
+    assert!(json.contains(r#""redacted":false"#));
+    assert!(json.contains(r#""a_name":"a.bin""#));
+    assert!(json.contains(r#""a_hex":"01""#));
+    assert!(json.contains(r#""b_hex":"09""#));
+    assert!(!run().status.success());
+    assert_eq!(json, fs::read_to_string(out).unwrap());
+}
+
+#[test]
+fn redacted_html_contains_no_private_metadata_or_sample_values() {
+    let f = Fixture::new();
+    let a = f.0.join("private-material-A.bin");
+    let b = f.0.join("private-material-B.bin");
+    fs::write(&a, [0xAA, 0xBB, 0xCC]).unwrap();
+    fs::write(&b, [0xDE, 0xAD, 0xBE]).unwrap();
+    let out = f.0.join("report.html");
+    let result = Command::new(env!("CARGO_BIN_EXE_filedna"))
+        .args([&a, &b])
+        .arg("--redact")
+        .arg("--output")
+        .arg(&out)
+        .arg("--no-open")
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let html = fs::read_to_string(out).unwrap();
+    assert!(html.contains(r#""redacted":true"#));
+    assert!(html.contains(r#""changed_bytes":3"#));
+    assert!(!html.contains("private-material"));
+    assert!(!html.contains("AA BB CC"));
+    assert!(!html.contains("DE AD BE"));
+}

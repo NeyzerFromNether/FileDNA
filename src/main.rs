@@ -13,7 +13,7 @@ const MARKER: &str = "/*__FILEDNA_DATA__*/null";
 
 fn help() {
     println!(
-        "FileDNA {} | Local binary comparison\n\nUSAGE:\n    filedna [file-a file-b] [--output report.html] [--no-open]\n\nWithout paths, FileDNA prompts for two files. No inputs are modified.\nThe report stays local but can include sensitive byte samples.\nComparison is offset-aligned, not semantic or edit-distance based.",
+        "FileDNA {} | Local binary comparison\n\nUSAGE:\n    filedna [file-a file-b] [--output report.html|report.json] [--redact] [--no-open]\n\nWithout paths, FileDNA prompts for two files. No inputs are modified.\n--redact omits filenames and byte samples. JSON outputs are not opened automatically.\nThe report stays local but can include sensitive byte samples.\nComparison is offset-aligned, not semantic or edit-distance based.",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -22,6 +22,7 @@ struct Options {
     b: PathBuf,
     output: Option<PathBuf>,
     open: bool,
+    redact: bool,
     interactive: bool,
 }
 
@@ -47,6 +48,7 @@ fn parse() -> Result<Option<Options>, String> {
     let mut paths = Vec::new();
     let mut output = None;
     let mut open = true;
+    let mut redact = false;
     let mut literal = false;
     while let Some(arg) = args.next() {
         if !literal && arg == "--" {
@@ -68,6 +70,10 @@ fn parse() -> Result<Option<Options>, String> {
             output = Some(PathBuf::from(
                 args.next().ok_or("--output requires a path")?,
             ));
+            continue;
+        }
+        if !literal && arg == "--redact" {
+            redact = true;
             continue;
         }
         if !literal && arg == "--no-open" {
@@ -106,6 +112,7 @@ fn parse() -> Result<Option<Options>, String> {
         b,
         output,
         open,
+        redact,
         interactive,
     }))
 }
@@ -116,11 +123,15 @@ fn default_report() -> PathBuf {
         .as_nanos();
     env::temp_dir().join(format!("FileDNA-{}-{now}.html", std::process::id()))
 }
-fn make_report(path: &Path, json: &str) -> io::Result<()> {
-    if TEMPLATE.matches(MARKER).count() != 1 {
-        return Err(io::Error::other("Invalid report template"));
-    }
-    let content = TEMPLATE.replacen(MARKER, json, 1);
+fn make_report(path: &Path, json: &str, html: bool) -> io::Result<()> {
+    let content = if html {
+        if TEMPLATE.matches(MARKER).count() != 1 {
+            return Err(io::Error::other("Invalid report template"));
+        }
+        TEMPLATE.replacen(MARKER, json, 1)
+    } else {
+        json.to_owned()
+    };
     let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
     file.write_all(content.as_bytes())?;
     file.sync_all()?;
@@ -233,15 +244,18 @@ fn run() -> Result<(), String> {
     if output.exists() {
         return Err(format!("Report already exists: {}", output.display()));
     }
-    if !output
-        .extension()
-        .is_some_and(|x| x.eq_ignore_ascii_case("html"))
-    {
-        return Err("Report must have an .html extension".into());
+    let extension = output.extension();
+    let html = extension.is_some_and(|x| x.eq_ignore_ascii_case("html"));
+    if !html && !extension.is_some_and(|x| x.eq_ignore_ascii_case("json")) {
+        return Err("Report must have an .html or .json extension".into());
     }
     println!("Comparing selected files, please wait...");
-    let result = compare(&o.a, &o.b).map_err(|e| format!("Comparison failed: {e}"))?;
-    make_report(&output, &to_json(&result)).map_err(|e| format!("Cannot create report: {e}"))?;
+    let mut result = compare(&o.a, &o.b).map_err(|e| format!("Comparison failed: {e}"))?;
+    if o.redact {
+        result.redact();
+    }
+    make_report(&output, &to_json(&result), html)
+        .map_err(|e| format!("Cannot create report: {e}"))?;
     let full = std::path::absolute(&output).unwrap_or(output);
     println!(
         "Equal: {} | changed: {} | added tail: {} | removed tail: {} bytes.\nComparison time: {} ms.\nReport: {}",
@@ -252,10 +266,10 @@ fn run() -> Result<(), String> {
         result.elapsed_ms,
         full.display()
     );
-    if o.open && !open_report(&full) {
+    if html && o.open && !open_report(&full) {
         eprintln!("Could not launch browser; open the report path manually.")
     }
-    if o.interactive && !o.open {
+    if o.interactive && (!o.open || !html) {
         println!("Press Enter to close.");
         let mut line = String::new();
         let _ = io::stdin().read_line(&mut line);

@@ -2,6 +2,7 @@ use std::{io, path::Path};
 
 #[derive(Debug)]
 pub struct Comparison {
+    pub redacted: bool,
     pub a_name: String,
     pub b_name: String,
     pub a_size: u64,
@@ -235,6 +236,7 @@ pub fn compare(a: &Path, b: &Path) -> io::Result<Comparison> {
         at += length;
     }
     let mut c = Comparison {
+        redacted: false,
         a_name: basename(a),
         b_name: basename(b),
         a_size: astamp.len,
@@ -323,6 +325,20 @@ pub fn compare(a: &Path, b: &Path) -> io::Result<Comparison> {
     Ok(c)
 }
 
+impl Comparison {
+    /// Remove file names and all retained byte samples before serialization.
+    /// Sizes, offsets and change distribution remain potentially sensitive.
+    pub fn redact(&mut self) {
+        self.redacted = true;
+        self.a_name = "File A".into();
+        self.b_name = "File B".into();
+        for range in &mut self.ranges {
+            range.a_hex.clear();
+            range.b_hex.clear();
+        }
+    }
+}
+
 fn json_string(s: &mut String, value: &str) {
     use std::fmt::Write as _;
     s.push('"');
@@ -348,7 +364,7 @@ fn json_string(s: &mut String, value: &str) {
 pub fn to_json(c: &Comparison) -> String {
     use std::fmt::Write as _;
     let mut s = String::new();
-    s.push_str(r#"{"a_name":"#);
+    write!(s, r#"{{"redacted":{},"a_name":"#, c.redacted).unwrap();
     json_string(&mut s, &c.a_name);
     s.push_str(r#","b_name":"#);
     json_string(&mut s, &c.b_name);

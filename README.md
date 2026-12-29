@@ -9,7 +9,8 @@ FileDNA compares two regular files locally using a streaming Rust scanner and ge
 - Original and candidate file lengths, exact equal and differing byte counts, and extra tail bytes.
 - A proportional map of byte offsets, with equal, changed, added-tail and removed-tail regions.
 - Up to 256 contiguous difference ranges with the first 32 bytes per existing side as HEX samples.
-- Navigation and filtering in a self-contained offline report.
+- Navigation, largest-first sorting, and filtering in a self-contained offline report.
+- Machine-readable JSON output; optional redacted snapshots without file names or byte samples.
 
 ![FileDNA synthetic comparison](docs/preview.png)
 
@@ -20,9 +21,11 @@ Double-click the portable `filedna.exe` and enter two file paths, or run:
 ```powershell
 filedna.exe "old.bin" "new.bin"
 filedna.exe "old.bin" "new.bin" --output diff.html --no-open
+filedna.exe "old.bin" "new.bin" --output diff.json
+filedna.exe "old.bin" "new.bin" --redact --output share.html
 ```
 
-By default FileDNA creates a uniquely named report in the OS temporary directory and opens it in your default browser. A report contains filenames and byte samples; keep personal reports private. Existing output files are never overwritten. On Windows, alternate data streams and device paths are rejected.
+By default FileDNA creates a uniquely named report in the OS temporary directory and opens it in your default browser. A report contains filenames and byte samples; keep personal reports private. Use a new `.json` path for a machine-readable snapshot; JSON files are not auto-opened. `--redact` replaces both file names with generic labels and removes all sample bytes in HTML or JSON; sizes, ranges and byte distribution remain visible and may still be sensitive. Existing output files are never overwritten. On Windows, alternate data streams and device paths are rejected.
 
 ## How comparison works
 

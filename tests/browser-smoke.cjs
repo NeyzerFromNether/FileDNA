@@ -69,6 +69,16 @@ async function main() {
     assert.ok(await evaluate("document.querySelectorAll('#rangeList button.row').length<8"));
     await evaluate("document.querySelector('#clearBucket').click()");
     assert.equal(await evaluate("document.querySelectorAll('#rangeList button.row').length"),8);
+    await evaluate("(()=>{const s=document.querySelector('#sortRanges');s.value='length';s.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('#rangeList button.row').click()})()");
+    assert.ok(await evaluate("document.querySelector('#sampleLength').textContent.includes('16,384')"));
+    assert.equal(await evaluate("document.querySelector('#prevRange').disabled"),true);
+    await evaluate("document.querySelector('#nextRange').click()");
+    assert.ok(await evaluate("document.querySelector('#sampleLength').textContent.includes('8,192')"));
+    await evaluate("document.querySelector('#prevRange').click()");
+    assert.ok(await evaluate("document.querySelector('#sampleLength').textContent.includes('16,384')"));
+    await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"),"mobile should not overflow horizontally");
+    await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1080,deviceScaleFactor:1,mobile:false});
     assert.ok(await evaluate("document.body.innerText.includes('@NeyzerFromNether')"));
     const anims=await evaluate("document.getAnimations().filter(a=>a.playState==='running').length");
     assert.ok(anims>0,'Expected animated backdrop in normal motion mode');
