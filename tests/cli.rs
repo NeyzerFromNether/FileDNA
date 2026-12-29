@@ -1,0 +1,98 @@
+use std::{
+    fs,
+    path::PathBuf,
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
+};
+struct Fixture(PathBuf);
+impl Fixture {
+    fn new() -> Self {
+        let n = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("filedna-cli-{}-{n}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("a.bin"), [0u8, 1, 2, 3]).unwrap();
+        fs::write(dir.join("b.bin"), [0u8, 9, 2, 3, 7]).unwrap();
+        Self(dir)
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        assert!(
+            self.0
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("filedna-cli-")
+        );
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+#[test]
+fn report_has_exact_counts_and_refuses_overwrite() {
+    let f = Fixture::new();
+    let out = f.0.join("report.html");
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_filedna"))
+            .arg(f.0.join("a.bin"))
+            .arg(f.0.join("b.bin"))
+            .arg("--output")
+            .arg(&out)
+            .arg("--no-open")
+            .output()
+            .unwrap()
+    };
+    let first = run();
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let html = fs::read_to_string(&out).unwrap();
+    assert!(html.contains("FileDNA"));
+    assert!(html.contains("\"equal_bytes\":3"));
+    assert!(html.contains("\"changed_bytes\":1"));
+    assert!(html.contains("\"added_bytes\":1"));
+    let second = run();
+    assert!(!second.status.success());
+    assert_eq!(fs::read_to_string(&out).unwrap(), html);
+    assert_eq!(fs::read(f.0.join("a.bin")).unwrap(), [0, 1, 2, 3]);
+    assert_eq!(fs::read(f.0.join("b.bin")).unwrap(), [0, 9, 2, 3, 7]);
+}
+#[test]
+fn refuses_directory_input_and_existing_input_output() {
+    let f = Fixture::new();
+    let out = f.0.join("report.html");
+    let r = Command::new(env!("CARGO_BIN_EXE_filedna"))
+        .arg(&f.0)
+        .arg(f.0.join("b.bin"))
+        .arg("--output")
+        .arg(&out)
+        .arg("--no-open")
+        .output()
+        .unwrap();
+    assert!(!r.status.success());
+    assert!(!out.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn rejects_alternate_data_stream_paths_without_touching_input() {
+    let f = Fixture::new();
+    let a = f.0.join("a.bin");
+    let b = f.0.join("b.bin");
+    let ads = f.0.join("a.bin:report.html");
+    let result = Command::new(env!("CARGO_BIN_EXE_filedna"))
+        .arg(&a)
+        .arg(&b)
+        .arg("--output")
+        .arg(&ads)
+        .arg("--no-open")
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(!ads.exists());
+    assert_eq!(fs::read(a).unwrap(), [0, 1, 2, 3]);
+}

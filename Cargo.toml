@@ -1,0 +1,10 @@
+[package]
+name = "filedna"
+version = "0.1.0"
+edition = "2024"
+description = "Local binary file comparison and visual difference explorer"
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1

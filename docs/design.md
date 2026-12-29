@@ -1,0 +1,5 @@
+# FileDNA — design
+
+FileDNA is a local visual binary comparison tool. Select two files (A original and B candidate), then inspect the exact number of equal and changed byte positions, lengths and tail bytes, a proportional offset map, and the first 256 contiguous difference ranges with a 32-byte hexadecimal sample per side. It uses offset alignment, not an edit-distance or semantic comparison: a middle insertion can shift all following comparisons. Added and removed describe only the unmatched file tail. No algorithm makes a claim about what the underlying format means.
+
+A Rust streaming scanner reads only two explicitly selected regular files using bounded buffers, rejects links/reparse points, checks before/after metadata, and creates a standalone HTML report locally. It never writes to the input files, makes network requests, installs a service or interprets/executes file contents. Reports may contain sensitive byte samples; don't share real reports unintentionally. Report aggregation limits affect visible sample details, not the total equality/counts. Synthetic inputs only in tests/demos.

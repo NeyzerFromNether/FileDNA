@@ -1,0 +1,279 @@
+use filedna::{compare, to_json};
+use std::{
+    env,
+    fs::OpenOptions,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    process::ExitCode,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+const TEMPLATE: &str = include_str!("report.html");
+const MARKER: &str = "/*__FILEDNA_DATA__*/null";
+
+fn help() {
+    println!(
+        "FileDNA {} | Local binary comparison\n\nUSAGE:\n    filedna [file-a file-b] [--output report.html] [--no-open]\n\nWithout paths, FileDNA prompts for two files. No inputs are modified.\nThe report stays local but can include sensitive byte samples.\nComparison is offset-aligned, not semantic or edit-distance based.",
+        env!("CARGO_PKG_VERSION")
+    );
+}
+struct Options {
+    a: PathBuf,
+    b: PathBuf,
+    output: Option<PathBuf>,
+    open: bool,
+    interactive: bool,
+}
+
+fn prompt(label: &str) -> Result<Option<PathBuf>, String> {
+    print!("{label} > ");
+    io::stdout().flush().map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    io::stdin()
+        .read_line(&mut line)
+        .map_err(|e| e.to_string())?;
+    let line = line.trim();
+    if line.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(PathBuf::from(
+        line.strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .unwrap_or(line),
+    )))
+}
+fn parse() -> Result<Option<Options>, String> {
+    let mut args = env::args_os().skip(1);
+    let mut paths = Vec::new();
+    let mut output = None;
+    let mut open = true;
+    let mut literal = false;
+    while let Some(arg) = args.next() {
+        if !literal && arg == "--" {
+            literal = true;
+            continue;
+        }
+        if !literal && (arg == "--help" || arg == "-h") {
+            help();
+            return Ok(None);
+        }
+        if !literal && (arg == "--version" || arg == "-V") {
+            println!("FileDNA {}", env!("CARGO_PKG_VERSION"));
+            return Ok(None);
+        }
+        if !literal && (arg == "--output" || arg == "-o") {
+            if output.is_some() {
+                return Err("--output was supplied more than once".into());
+            }
+            output = Some(PathBuf::from(
+                args.next().ok_or("--output requires a path")?,
+            ));
+            continue;
+        }
+        if !literal && arg == "--no-open" {
+            open = false;
+            continue;
+        }
+        if !literal && arg.to_string_lossy().starts_with('-') {
+            return Err(format!("Unknown option: {}", arg.to_string_lossy()));
+        }
+        paths.push(PathBuf::from(arg));
+        if paths.len() > 2 {
+            return Err("Supply exactly two files".into());
+        }
+    }
+    let interactive = paths.is_empty();
+    if interactive {
+        println!(
+            "FILEDNA / BINARY DIFFERENCE EXPLORER\n\nSelect two files by entering their paths. Press Enter to cancel.\nA is original; B is candidate. The report stays local."
+        );
+        let Some(a) = prompt("Original A")? else {
+            return Ok(None);
+        };
+        let Some(b) = prompt("Candidate B")? else {
+            return Ok(None);
+        };
+        paths.push(a);
+        paths.push(b);
+    }
+    if paths.len() != 2 {
+        return Err("Supply exactly two files (or none for interactive mode)".into());
+    }
+    let b = paths.pop().unwrap();
+    let a = paths.pop().unwrap();
+    Ok(Some(Options {
+        a,
+        b,
+        output,
+        open,
+        interactive,
+    }))
+}
+fn default_report() -> PathBuf {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    env::temp_dir().join(format!("FileDNA-{}-{now}.html", std::process::id()))
+}
+fn make_report(path: &Path, json: &str) -> io::Result<()> {
+    if TEMPLATE.matches(MARKER).count() != 1 {
+        return Err(io::Error::other("Invalid report template"));
+    }
+    let content = TEMPLATE.replacen(MARKER, json, 1);
+    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    file.write_all(content.as_bytes())?;
+    file.sync_all()?;
+    Ok(())
+}
+#[cfg(windows)]
+fn open_report(path: &Path) -> bool {
+    use std::{os::windows::ffi::OsStrExt, ptr};
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut std::ffi::c_void,
+            operation: *const u16,
+            file: *const u16,
+            parameters: *const u16,
+            directory: *const u16,
+            show: i32,
+        ) -> isize;
+    }
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let verb: Vec<u16> = std::ffi::OsString::from("open")
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    unsafe {
+        ShellExecuteW(
+            ptr::null_mut(),
+            verb.as_ptr(),
+            wide.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            1,
+        ) > 32
+    }
+}
+#[cfg(not(windows))]
+fn open_report(path: &Path) -> bool {
+    let app = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(app).arg(path).spawn().is_ok()
+}
+fn validate_path(path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        for component in path.components() {
+            match component {
+                Component::Prefix(prefix) => match prefix.kind() {
+                    Prefix::Disk(_)
+                    | Prefix::VerbatimDisk(_)
+                    | Prefix::UNC(_, _)
+                    | Prefix::VerbatimUNC(_, _) => {}
+                    _ => return Err("Device namespace paths are not supported.".into()),
+                },
+                Component::Normal(name) => {
+                    let name = name.to_string_lossy();
+                    if name.contains(':') {
+                        return Err("NTFS alternate data stream paths are not supported.".into());
+                    }
+                    let stem = name
+                        .trim_end_matches([' ', '.'])
+                        .split('.')
+                        .next()
+                        .unwrap_or("")
+                        .trim_end()
+                        .to_ascii_uppercase();
+                    let reserved = matches!(
+                        stem.as_str(),
+                        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+                    ) || ["COM", "LPT"].iter().any(|prefix| {
+                        stem.strip_prefix(prefix).is_some_and(|suffix| {
+                            matches!(
+                                suffix,
+                                "1" | "2"
+                                    | "3"
+                                    | "4"
+                                    | "5"
+                                    | "6"
+                                    | "7"
+                                    | "8"
+                                    | "9"
+                                    | "¹"
+                                    | "²"
+                                    | "³"
+                            )
+                        })
+                    });
+                    if reserved {
+                        return Err("Reserved device names are not supported.".into());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+    Ok(())
+}
+
+fn run() -> Result<(), String> {
+    let Some(o) = parse()? else { return Ok(()) };
+    let output = o.output.unwrap_or_else(default_report);
+    validate_path(&o.a)?;
+    validate_path(&o.b)?;
+    validate_path(&output)?;
+    if output.exists() {
+        return Err(format!("Report already exists: {}", output.display()));
+    }
+    if !output
+        .extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("html"))
+    {
+        return Err("Report must have an .html extension".into());
+    }
+    println!("Comparing selected files, please wait...");
+    let result = compare(&o.a, &o.b).map_err(|e| format!("Comparison failed: {e}"))?;
+    make_report(&output, &to_json(&result)).map_err(|e| format!("Cannot create report: {e}"))?;
+    let full = std::path::absolute(&output).unwrap_or(output);
+    println!(
+        "Equal: {} | changed: {} | added tail: {} | removed tail: {} bytes.\nComparison time: {} ms.\nReport: {}",
+        result.equal_bytes,
+        result.changed_bytes,
+        result.added_bytes,
+        result.removed_bytes,
+        result.elapsed_ms,
+        full.display()
+    );
+    if o.open && !open_report(&full) {
+        eprintln!("Could not launch browser; open the report path manually.")
+    }
+    if o.interactive && !o.open {
+        println!("Press Enter to close.");
+        let mut line = String::new();
+        let _ = io::stdin().read_line(&mut line);
+    }
+    Ok(())
+}
+fn main() -> ExitCode {
+    let interactive = env::args_os().len() == 1;
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("FileDNA: {e}");
+            if interactive {
+                eprintln!("Press Enter to close.");
+                let mut line = String::new();
+                let _ = io::stdin().read_line(&mut line);
+            }
+            ExitCode::FAILURE
+        }
+    }
+}

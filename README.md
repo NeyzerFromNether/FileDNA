@@ -1,0 +1,49 @@
+# FileDNA
+
+**Two files. Every differing byte position.**
+
+FileDNA compares two regular files locally using a streaming Rust scanner and generates a standalone visual HTML report. It works with binary data, archives, textures, game assets, and text files. Nothing is uploaded or changed.
+
+## What you see
+
+- Original and candidate file lengths, exact equal and differing byte counts, and extra tail bytes.
+- A proportional map of byte offsets, with equal, changed, added-tail and removed-tail regions.
+- Up to 256 contiguous difference ranges with the first 32 bytes per existing side as HEX samples.
+- Navigation and filtering in a self-contained offline report.
+
+![FileDNA synthetic comparison](docs/preview.png)
+
+## Start
+
+Double-click the portable `filedna.exe` and enter two file paths, or run:
+
+```powershell
+filedna.exe "old.bin" "new.bin"
+filedna.exe "old.bin" "new.bin" --output diff.html --no-open
+```
+
+By default FileDNA creates a uniquely named report in the OS temporary directory and opens it in your default browser. A report contains filenames and byte samples; keep personal reports private. Existing output files are never overwritten. On Windows, alternate data streams and device paths are rejected.
+
+## How comparison works
+
+Byte offset alignment is deliberate: offset X of A is compared with offset X of B. A middle insertion can shift all following comparisons. The tool does not infer a semantic edit, reconstruct content, patch files, or attempt to interpret the underlying format. Added and removed refer only to the non-overlapping tail. Identical counts are exact for the bytes read; concurrent file modifications can affect a read, and before/after metadata checks reject ordinary detected changes. This is not an atomic filesystem snapshot. The Rust counters use 64-bit integers; browser numbers beyond 2^53 bytes are approximate.
+
+The scanner streams data using bounded buffers. Near-infinite alternating changes do not create an unbounded report: the displayed ranges and preview length are capped, while counts and map buckets still cover the whole input. No background process, app service, telemetry, account or network is required. FileDNA never executes input data.
+
+## Build and verification
+
+Rust stable with a standard linker (MSVC on Windows). No Cargo dependencies.
+
+```sh
+cargo test --locked --offline
+cargo build --release --locked --offline
+node tests/report-ui.cjs
+```
+
+The Windows executable is `target/release/filedna.exe`. Run `./demo.ps1` after building to generate a deterministic comparison of dummy bytes. Tests never read private user files.
+
+Optional real Chromium smoke test with the generated synthetic report:
+
+```sh
+node tests/browser-smoke.cjs path/to/FileDNA-Demo.html
+```
