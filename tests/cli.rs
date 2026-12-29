@@ -329,3 +329,36 @@ fn cli_range_limit_keeps_aggregate_counts_and_rejects_unreasonable_limits() {
     assert_eq!(run("-1", &out).status.code(), Some(2));
     assert!(!out.exists());
 }
+
+#[test]
+fn csv_is_metadata_only_and_explicitly_reports_truncated_preview() {
+    let f = Fixture::new();
+    let a = f.0.join("a.bin");
+    let b = f.0.join("b.bin");
+    let out = f.0.join("diff.csv");
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_filedna"))
+            .args([&a, &b])
+            .arg("--max-ranges")
+            .arg("1")
+            .arg("--output")
+            .arg(&out)
+            .arg("--no-open")
+            .output()
+            .unwrap()
+    };
+    let result = run();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let csv = fs::read_to_string(&out).unwrap();
+    assert_eq!(
+        csv,
+        "offset_decimal,offset_hex,length_bytes,kind\r\n1,0x1,1,changed\r\n"
+    );
+    assert!(String::from_utf8_lossy(&result.stdout).contains("1 of 2"));
+    assert!(!run().status.success());
+    assert_eq!(fs::read_to_string(out).unwrap(), csv);
+}

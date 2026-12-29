@@ -1,3 +1,4 @@
+pub mod csv;
 use std::{io, path::Path};
 
 #[derive(Debug)]

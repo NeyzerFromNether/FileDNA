@@ -24,11 +24,13 @@ Double-click the portable `filedna.exe` and enter two file paths, or drag one fi
 filedna.exe "old.bin" "new.bin"
 filedna.exe "old.bin" "new.bin" --output diff.html --no-open
 filedna.exe "old.bin" "new.bin" --output diff.json
+filedna.exe "old.bin" "new.bin" --output ranges.csv --max-ranges 4096
+
 filedna.exe "old.bin" "new.bin" --redact --output share.html
 filedna.exe --check "old.bin" "new.bin"
 ```
 
-By default FileDNA creates a uniquely named report in the OS temporary directory and opens it in your default browser. A report contains filenames and byte samples; keep personal reports private. Use a new `.json` path for a machine-readable snapshot; JSON files are not auto-opened. `--redact` replaces both file names with generic labels and removes all sample bytes and CRC32 checksums in HTML or JSON; sizes, ranges and byte distribution remain visible and may still be sensitive. Existing output files are never overwritten. On Windows, alternate data streams and device paths are rejected.
+By default FileDNA creates a uniquely named report in the OS temporary directory and opens it in your default browser. A report contains filenames and byte samples; keep personal reports private. Use a new `.json` path for a machine-readable snapshot; JSON files are not auto-opened. A new `.csv` output exports retained range offsets (decimal and hex), lengths and types only; no names, fingerprints or byte samples. CSV is not auto-opened, and the CLI tells you how many ranges were retained. Spreadsheet applications may round very large decimal cells; the hexadecimal offset is exact. `--redact` replaces both file names with generic labels and removes all sample bytes and CRC32 checksums in HTML or JSON; sizes, ranges and byte distribution remain visible and may still be sensitive. Existing output files are never overwritten. On Windows, alternate data streams and device paths are rejected.
 
 For automation or CI, `--check` only prints `Identical` or `Different` and does not create a report. Its exit codes are 0 (identical), 1 (different), and 2 (error). Other commands return 0 on success or 2 on error.
 

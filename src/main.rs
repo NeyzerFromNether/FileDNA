@@ -13,7 +13,7 @@ const MARKER: &str = "/*__FILEDNA_DATA__*/null";
 
 fn help() {
     println!(
-        "FileDNA {} | Local binary comparison\n\nUSAGE:\n    filedna [file-a file-b] [--output report.html|report.json] [--redact] [--no-open] [--wizard] [--max-ranges N]\n    filedna --check file-a file-b\n\n--check compares without creating a report: exit 0 identical, 1 different, 2 error.\nWithout paths, FileDNA prompts for two files. With one path, it prompts for the candidate. --wizard prompts for privacy mode. No inputs are modified.\n--redact omits filenames and byte samples. JSON outputs are not opened automatically.\nThe report stays local but can include sensitive byte samples.\nComparison is offset-aligned, not semantic or edit-distance based.",
+        "FileDNA {} | Local binary comparison\n\nUSAGE:\n    filedna [file-a file-b] [--output report.html|report.json|report.csv] [--redact] [--no-open] [--wizard] [--max-ranges N]\n    filedna --check file-a file-b\n\n--check compares without creating a report: exit 0 identical, 1 different, 2 error.\nWithout paths, FileDNA prompts for two files. With one path, it prompts for the candidate. --wizard prompts for privacy mode. No inputs are modified.\n--redact omits filenames and byte samples. JSON and CSV outputs are not opened automatically.\nThe report stays local but can include sensitive byte samples.\nComparison is offset-aligned, not semantic or edit-distance based.",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -314,8 +314,9 @@ fn run() -> Result<ExitCode, String> {
     }
     let extension = output.extension();
     let html = extension.is_some_and(|x| x.eq_ignore_ascii_case("html"));
-    if !html && !extension.is_some_and(|x| x.eq_ignore_ascii_case("json")) {
-        return Err("Report must have an .html or .json extension".into());
+    let csv = extension.is_some_and(|x| x.eq_ignore_ascii_case("csv"));
+    if !html && !csv && !extension.is_some_and(|x| x.eq_ignore_ascii_case("json")) {
+        return Err("Report must have an .html, .json or .csv extension".into());
     }
     println!("Comparing selected files, please wait...");
     let mut result = compare_with_limit(&o.a, &o.b, o.max_ranges)
@@ -323,8 +324,19 @@ fn run() -> Result<ExitCode, String> {
     if o.redact {
         result.redact();
     }
-    make_report(&output, &to_json(&result), html)
-        .map_err(|e| format!("Cannot create report: {e}"))?;
+    let content = if csv {
+        filedna::csv::to_csv(&result).map_err(|e| format!("CSV export failed: {e}"))?
+    } else {
+        to_json(&result)
+    };
+    make_report(&output, &content, html).map_err(|e| format!("Cannot create report: {e}"))?;
+    if csv {
+        println!(
+            "CSV contains {} of {} difference ranges; omitted ranges are not exported.",
+            result.ranges.len(),
+            result.ranges_total
+        );
+    }
     let full = std::path::absolute(&output).unwrap_or(output);
     println!(
         "Equal: {} | changed: {} | added tail: {} | removed tail: {} bytes.\nComparison time: {} ms.\nReport: {}",
