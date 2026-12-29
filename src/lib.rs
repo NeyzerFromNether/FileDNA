@@ -262,7 +262,7 @@ fn apply_span(
 /// at the tail: B has extra bytes => added; A has extra bytes => removed.
 /// This is not an edit-alignment algorithm and does not infer a shifted insertion.
 /// All reads are streamed in bounded buffers. File names, ranges and byte samples
-/// remain in the returned local result; only the first 256 nonidentical runs are stored.
+/// remain in the returned local result; only the configured number of nonidentical runs are stored (256 by default).
 /// The count of runs and the bucket totals still represent the entire comparison.
 ///
 /// Checks lengths and modification times before/after. This catches ordinary concurrent

@@ -1,4 +1,4 @@
-# FileDNA
+# FileDNA 1.0
 
 **Two files. Every differing byte position.**
 
@@ -11,8 +11,8 @@ FileDNA compares two regular files locally using a streaming Rust scanner and ge
 - By default up to 256 contiguous difference ranges with the first 32 bytes per existing side as HEX samples. Set `--max-ranges N` (0–4096) to adjust the preview cap; 0 suppresses all ranges, preserving whole-file totals.
 - Navigation, largest-first sorting, minimum length, offset and type filters in a self-contained offline report. Reset filters restores the complete retained range list and original sorting.
 - Machine-readable JSON output; optional redacted snapshots without file names or byte samples.
-- JSON includes the first and last differing offsets (inclusive) and longest same-kind difference run across the entire file comparison, even when previews are truncated.
-- Streaming CRC32 checksums for both inputs (non-cryptographic, not proof of identity); suppressed in redacted reports.
+- HTML and JSON include the first and last differing offsets (inclusive) and longest same-kind difference run across the entire file comparison, even when previews are truncated.
+- Streaming CRC32 checksums for both inputs in HTML and JSON (non-cryptographic, not proof of identity); suppressed in redacted reports.
 
 ![FileDNA synthetic comparison](docs/preview.png)
 

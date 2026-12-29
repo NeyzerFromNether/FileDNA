@@ -55,6 +55,21 @@ async function main() {
     for(const [id,count] of [['equalRaw','237454'],['changedRaw','24690'],['addedRaw','8192'],['removedRaw','0']]){
       assert.equal(await evaluate("document.querySelector('#"+id+"').textContent.replace(/[^0-9]/g,'')"),count);
     }
+    const hasAdvanced=await evaluate("Object.hasOwn(DATA,'first_diff_offset')");
+    if(hasAdvanced){
+      assert.equal(await evaluate("document.querySelector('#advancedSummary').hidden"),false);
+      assert.match(await evaluate("document.querySelector('#firstDiff').textContent"),/0x00001000/);
+      assert.match(await evaluate("document.querySelector('#lastDiff').textContent"),/0x00041FFF/);
+      assert.equal(await evaluate("document.querySelector('#longestDiff').textContent"),'16,384 bytes');
+      assert.ok(await evaluate("document.querySelector('#diffSpan').textContent.includes('non-retained')"));
+      if(await evaluate("typeof DATA.a_crc32==='string' && !DATA.redacted")){
+        assert.match(await evaluate("document.querySelector('#crcA').textContent"),/^[0-9A-F]{8}$/);
+        assert.match(await evaluate("document.querySelector('#crcB').textContent"),/^[0-9A-F]{8}$/);
+        assert.ok(await evaluate("document.querySelector('#checksums').textContent.includes('Non-cryptographic')"));
+      }
+    }else{
+      assert.ok(await evaluate("document.querySelector('#advancedSummary').hidden"));
+    }
     assert.ok(await evaluate("document.querySelectorAll('#map .bucket').length>100"));
     assert.equal(await evaluate("document.querySelectorAll('#rangeList button.row').length"),8);
     await evaluate("(()=>{const s=document.querySelector('#typeFilter');s.value='added';s.dispatchEvent(new Event('change',{bubbles:true}));})()");

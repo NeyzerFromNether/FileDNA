@@ -101,3 +101,23 @@ assert.equal(min.E("resetFilters").disabled,true);
 for(const v of ["+1","1.5","1e3","0x10","9007199254740993"]){min.E("minLengthFilter").value=v;min.E("minLengthFilter").fire("input");assert.equal(min.E("minLengthFilter").attrs["aria-invalid"],"true",v);}
 min.E("minLengthFilter").value="0";min.E("minLengthFilter").fire("input");assert.match(min.E("rangeFooter").textContent,/3 of 3/);
 console.log("PASS: minimum-length filter, combined filters, reset and invalid input.");
+
+let old=fixture(sample);assert.equal(old.E("advancedSummary").hidden,true);
+let advanced=fixture({...sample,first_diff_offset:1,last_diff_offset:11,longest_diff_run:2,a_crc32:"CBF43926",b_crc32:"00000000",ranges_truncated:true,ranges_total:600});
+assert.equal(advanced.E("advancedSummary").hidden,false);
+assert.equal(advanced.E("diffSpan").hidden,false);
+assert.match(advanced.E("firstDiff").textContent,/0x00000001/);
+assert.match(advanced.E("lastDiff").textContent,/0x0000000B/);
+assert.equal(advanced.E("longestDiff").textContent,"2 bytes");
+assert.equal(advanced.E("checksums").hidden,false);
+assert.equal(advanced.E("crcA").textContent,"CBF43926");assert.equal(advanced.E("crcB").textContent,"00000000");
+let identical=fixture({...sample,first_diff_offset:null,last_diff_offset:null,longest_diff_run:0,a_crc32:null,b_crc32:null});
+assert.equal(identical.E("advancedSummary").hidden,false);
+assert.equal(identical.E("firstDiff").textContent,"None");assert.equal(identical.E("lastDiff").textContent,"None");
+assert.equal(identical.E("longestDiff").textContent,"0 bytes");assert.equal(identical.E("checksums").hidden,true);
+let huge=fixture({...sample,first_diff_offset:9007199254740992,last_diff_offset:9007199254740992,longest_diff_run:9007199254740992});
+assert.match(huge.E("firstDiff").textContent,/precision/i);assert.match(huge.E("lastDiff").textContent,/precision/i);assert.match(huge.E("longestDiff").textContent,/precision/i);
+let crcOnly=fixture({...sample,a_crc32:"AABBCCDD",b_crc32:null});
+assert.equal(crcOnly.E("advancedSummary").hidden,false);assert.equal(crcOnly.E("diffSpan").hidden,true);assert.equal(crcOnly.E("crcB").textContent,"Unavailable");
+console.log("PASS: optional whole-file summary, inclusive offsets, longest run, checksums and safe-integer precision.");
+let redactedHash=fixture({...sample,redacted:true,a_crc32:"12345678",b_crc32:"87654321"});assert.equal(redactedHash.E("checksums").hidden,true);assert.equal(redactedHash.E("advancedSummary").hidden,true);
