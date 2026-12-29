@@ -4,6 +4,7 @@ use std::{
     process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
+static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
@@ -11,7 +12,11 @@ impl Fixture {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("filedna-cli-{}-{n}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "filedna-cli-{}-{n}-{}",
+            std::process::id(),
+            NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         fs::create_dir(&dir).unwrap();
         fs::write(dir.join("a.bin"), [0u8, 1, 2, 3]).unwrap();
         fs::write(dir.join("b.bin"), [0u8, 9, 2, 3, 7]).unwrap();
@@ -177,4 +182,50 @@ fn redacted_html_contains_no_private_metadata_or_sample_values() {
     assert!(!html.contains("private-material"));
     assert!(!html.contains("AA BB CC"));
     assert!(!html.contains("DE AD BE"));
+}
+
+#[test]
+fn check_mode_reports_exit_status_without_creating_report() {
+    let f = Fixture::new();
+    let a = f.0.join("a.bin");
+    let b = f.0.join("b.bin");
+    let run = |right: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_filedna"))
+            .arg("--check")
+            .arg(&a)
+            .arg(right)
+            .env("TEMP", &f.0)
+            .env("TMP", &f.0)
+            .output()
+            .unwrap()
+    };
+    let identical = run(&a);
+    assert_eq!(identical.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&identical.stdout).contains("Identical"));
+    let different = run(&b);
+    assert_eq!(different.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&different.stdout).contains("Different"));
+    assert_eq!(run(&f.0.join("missing.bin")).status.code(), Some(2));
+    assert_eq!(fs::read_dir(&f.0).unwrap().count(), 2);
+}
+#[test]
+fn check_rejects_output_and_missing_paths() {
+    let f = Fixture::new();
+    let out = f.0.join("must-not-exist.html");
+    let r = Command::new(env!("CARGO_BIN_EXE_filedna"))
+        .arg("--check")
+        .arg(f.0.join("a.bin"))
+        .arg(f.0.join("b.bin"))
+        .arg("--output")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert_eq!(r.status.code(), Some(2));
+    assert!(!out.exists());
+    let r = Command::new(env!("CARGO_BIN_EXE_filedna"))
+        .arg("--check")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(r.status.code(), Some(2));
 }

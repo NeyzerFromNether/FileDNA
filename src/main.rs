@@ -13,7 +13,7 @@ const MARKER: &str = "/*__FILEDNA_DATA__*/null";
 
 fn help() {
     println!(
-        "FileDNA {} | Local binary comparison\n\nUSAGE:\n    filedna [file-a file-b] [--output report.html|report.json] [--redact] [--no-open]\n\nWithout paths, FileDNA prompts for two files. No inputs are modified.\n--redact omits filenames and byte samples. JSON outputs are not opened automatically.\nThe report stays local but can include sensitive byte samples.\nComparison is offset-aligned, not semantic or edit-distance based.",
+        "FileDNA {} | Local binary comparison\n\nUSAGE:\n    filedna [file-a file-b] [--output report.html|report.json] [--redact] [--no-open]\n    filedna --check file-a file-b\n\n--check compares without creating a report: exit 0 identical, 1 different, 2 error.\nWithout paths, FileDNA prompts for two files. No inputs are modified.\n--redact omits filenames and byte samples. JSON outputs are not opened automatically.\nThe report stays local but can include sensitive byte samples.\nComparison is offset-aligned, not semantic or edit-distance based.",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -23,6 +23,7 @@ struct Options {
     output: Option<PathBuf>,
     open: bool,
     redact: bool,
+    check: bool,
     interactive: bool,
 }
 
@@ -49,6 +50,7 @@ fn parse() -> Result<Option<Options>, String> {
     let mut output = None;
     let mut open = true;
     let mut redact = false;
+    let mut check = false;
     let mut literal = false;
     while let Some(arg) = args.next() {
         if !literal && arg == "--" {
@@ -72,6 +74,10 @@ fn parse() -> Result<Option<Options>, String> {
             ));
             continue;
         }
+        if !literal && arg == "--check" {
+            check = true;
+            continue;
+        }
         if !literal && arg == "--redact" {
             redact = true;
             continue;
@@ -87,6 +93,11 @@ fn parse() -> Result<Option<Options>, String> {
         if paths.len() > 2 {
             return Err("Supply exactly two files".into());
         }
+    }
+    if check && (paths.len() != 2 || output.is_some() || redact) {
+        return Err(
+            "--check requires two paths and cannot be combined with --output or --redact".into(),
+        );
     }
     let interactive = paths.is_empty();
     if interactive {
@@ -113,6 +124,7 @@ fn parse() -> Result<Option<Options>, String> {
         output,
         open,
         redact,
+        check,
         interactive,
     }))
 }
@@ -235,11 +247,23 @@ fn validate_path(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn run() -> Result<(), String> {
-    let Some(o) = parse()? else { return Ok(()) };
-    let output = o.output.unwrap_or_else(default_report);
+fn run() -> Result<ExitCode, String> {
+    let Some(o) = parse()? else {
+        return Ok(ExitCode::SUCCESS);
+    };
     validate_path(&o.a)?;
     validate_path(&o.b)?;
+    if o.check {
+        let c = compare(&o.a, &o.b).map_err(|e| format!("Comparison failed: {e}"))?;
+        let same = c.changed_bytes == 0 && c.added_bytes == 0 && c.removed_bytes == 0;
+        println!("{}", if same { "Identical" } else { "Different" });
+        return Ok(if same {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        });
+    }
+    let output = o.output.unwrap_or_else(default_report);
     validate_path(&output)?;
     if output.exists() {
         return Err(format!("Report already exists: {}", output.display()));
@@ -274,12 +298,12 @@ fn run() -> Result<(), String> {
         let mut line = String::new();
         let _ = io::stdin().read_line(&mut line);
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 fn main() -> ExitCode {
     let interactive = env::args_os().len() == 1;
     match run() {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(e) => {
             eprintln!("FileDNA: {e}");
             if interactive {
@@ -287,7 +311,7 @@ fn main() -> ExitCode {
                 let mut line = String::new();
                 let _ = io::stdin().read_line(&mut line);
             }
-            ExitCode::FAILURE
+            ExitCode::from(2)
         }
     }
 }
