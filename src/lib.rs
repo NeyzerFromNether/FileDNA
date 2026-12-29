@@ -12,6 +12,11 @@ pub struct Comparison {
     pub added_bytes: u64,
     pub removed_bytes: u64,
     pub elapsed_ms: u64,
+    /// Inclusive, zero-based bounds, or None for identical files.
+    pub first_diff_offset: Option<u64>,
+    pub last_diff_offset: Option<u64>,
+    /// Longest same-kind nonidentical run, including unretained ranges.
+    pub longest_diff_run: u64,
     pub ranges_total: u64,
     pub ranges_truncated: bool,
     pub ranges: Vec<Range>,
@@ -160,6 +165,7 @@ fn count_bucket(b: &mut Bucket, k: Kind, len: u64) {
 fn apply_span(
     c: &mut Comparison,
     last: &mut Kind,
+    run_len: &mut u64,
     bucket_width: u64,
     mut offset: u64,
     k: Kind,
@@ -176,7 +182,14 @@ fn apply_span(
         Kind::Added => c.added_bytes += len,
         Kind::Removed => c.removed_bytes += len,
     }
+    if *last != k {
+        *run_len = 0;
+    }
     if k != Kind::Equal {
+        c.first_diff_offset.get_or_insert(offset);
+        c.last_diff_offset = Some(offset + len - 1);
+        *run_len += len;
+        c.longest_diff_run = c.longest_diff_run.max(*run_len);
         if *last != k {
             c.ranges_total += 1;
             if c.ranges.len() < MAX_RANGES {
@@ -246,6 +259,9 @@ pub fn compare(a: &Path, b: &Path) -> io::Result<Comparison> {
         added_bytes: 0,
         removed_bytes: 0,
         elapsed_ms: 0,
+        first_diff_offset: None,
+        last_diff_offset: None,
+        longest_diff_run: 0,
         ranges_total: 0,
         ranges_truncated: false,
         ranges: Vec::new(),
@@ -254,6 +270,7 @@ pub fn compare(a: &Path, b: &Path) -> io::Result<Comparison> {
     let mut left = vec![0u8; BUFFER_SIZE];
     let mut right = vec![0u8; BUFFER_SIZE];
     let mut last = Kind::Equal;
+    let mut run_len = 0;
     let mut offset = 0u64;
     while offset < max_size {
         let n = (max_size - offset).min(BUFFER_SIZE as u64) as usize;
@@ -267,6 +284,7 @@ pub fn compare(a: &Path, b: &Path) -> io::Result<Comparison> {
             apply_span(
                 &mut c,
                 &mut last,
+                &mut run_len,
                 bucket_width,
                 offset,
                 Kind::Equal,
@@ -286,6 +304,7 @@ pub fn compare(a: &Path, b: &Path) -> io::Result<Comparison> {
                 apply_span(
                     &mut c,
                     &mut last,
+                    &mut run_len,
                     bucket_width,
                     offset + begin as u64,
                     kind,
@@ -298,6 +317,7 @@ pub fn compare(a: &Path, b: &Path) -> io::Result<Comparison> {
             apply_span(
                 &mut c,
                 &mut last,
+                &mut run_len,
                 bucket_width,
                 offset + common as u64,
                 Kind::Removed,
@@ -309,6 +329,7 @@ pub fn compare(a: &Path, b: &Path) -> io::Result<Comparison> {
             apply_span(
                 &mut c,
                 &mut last,
+                &mut run_len,
                 bucket_width,
                 offset + common as u64,
                 Kind::Added,
@@ -368,9 +389,12 @@ pub fn to_json(c: &Comparison) -> String {
     json_string(&mut s, &c.a_name);
     s.push_str(r#","b_name":"#);
     json_string(&mut s, &c.b_name);
-    write!(s,r#","a_size":{},"b_size":{},"equal_bytes":{},"changed_bytes":{},"added_bytes":{},"removed_bytes":{},"elapsed_ms":{},"ranges_total":{},"ranges_truncated":{},"ranges":["#,
+    write!(s,r#","a_size":{},"b_size":{},"equal_bytes":{},"changed_bytes":{},"added_bytes":{},"removed_bytes":{},"elapsed_ms":{},"ranges_total":{},"ranges_truncated":{},"first_diff_offset":{},"last_diff_offset":{},"longest_diff_run":{},"ranges":["#,
         c.a_size,c.b_size,c.equal_bytes,c.changed_bytes,c.added_bytes,c.removed_bytes,
-        c.elapsed_ms,c.ranges_total,c.ranges_truncated).unwrap();
+        c.elapsed_ms,c.ranges_total,c.ranges_truncated,
+        c.first_diff_offset.map_or_else(|| "null".into(), |v| v.to_string()),
+        c.last_diff_offset.map_or_else(|| "null".into(), |v| v.to_string()),
+        c.longest_diff_run).unwrap();
     for (i, r) in c.ranges.iter().enumerate() {
         if i != 0 {
             s.push(',');
@@ -737,6 +761,53 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn whole_diff_bounds_and_longest_run_ignore_truncation() {
+        let mut f = Fixture::new();
+        let a = vec![0u8; 66_001];
+        let mut b = a.clone();
+        for i in (0..600).step_by(2) {
+            b[i] = 1;
+        }
+        b[65_500..65_580].fill(42);
+        let (p, q) = f.pair(&a, &b);
+        let c = compare(&p, &q).unwrap();
+        assert_eq!(c.first_diff_offset, Some(0));
+        assert_eq!(c.last_diff_offset, Some(65_579));
+        assert_eq!(c.longest_diff_run, 80);
+        assert!(c.ranges_truncated);
+        let json = to_json(&c);
+        assert!(json.contains(r#""first_diff_offset":0"#));
+        assert!(json.contains(r#""last_diff_offset":65579"#));
+        assert!(json.contains(r#""longest_diff_run":80"#));
+    }
+
+    #[test]
+    fn bounds_for_identical_files_and_kind_transition() {
+        let mut f = Fixture::new();
+        let a = f.file("left.bin", b"1234");
+        let b = f.file("right.bin", b"123456");
+        let c = compare(&a, &a).unwrap();
+        assert_eq!(
+            (c.first_diff_offset, c.last_diff_offset, c.longest_diff_run),
+            (None, None, 0)
+        );
+        let json = to_json(&c);
+        assert!(json.contains(r#""first_diff_offset":null"#));
+        assert!(json.contains(r#""last_diff_offset":null"#));
+        let c = compare(&a, &b).unwrap();
+        assert_eq!(
+            (c.first_diff_offset, c.last_diff_offset, c.longest_diff_run),
+            (Some(4), Some(5), 2)
+        );
+        let d = f.file("other.bin", b"12xxxx");
+        let c = compare(&a, &d).unwrap();
+        assert_eq!(
+            (c.first_diff_offset, c.last_diff_offset, c.longest_diff_run),
+            (Some(2), Some(5), 2)
+        );
     }
 
     #[test]
