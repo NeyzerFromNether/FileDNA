@@ -8,7 +8,7 @@ FileDNA compares two regular files locally using a streaming Rust scanner and ge
 
 - Original and candidate file lengths, exact equal and differing byte counts, and extra tail bytes.
 - A proportional map of byte offsets, with equal, changed, added-tail and removed-tail regions.
-- Up to 256 contiguous difference ranges with the first 32 bytes per existing side as HEX samples.
+- By default up to 256 contiguous difference ranges with the first 32 bytes per existing side as HEX samples. Set `--max-ranges N` (0–4096) to adjust the preview cap; 0 suppresses all ranges, preserving whole-file totals.
 - Navigation, largest-first sorting, and filtering in a self-contained offline report.
 - Machine-readable JSON output; optional redacted snapshots without file names or byte samples.
 - JSON includes the first and last differing offsets (inclusive) and longest same-kind difference run across the entire file comparison, even when previews are truncated.

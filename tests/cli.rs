@@ -299,3 +299,33 @@ fn wizard_can_choose_redaction_without_cli_flags() {
     assert!(!json.contains("a.bin"));
     assert!(!json.contains(r#""b_hex":"09""#));
 }
+
+#[test]
+fn cli_range_limit_keeps_aggregate_counts_and_rejects_unreasonable_limits() {
+    let f = Fixture::new();
+    let a = f.0.join("a.bin");
+    let b = f.0.join("b.bin");
+    let out = f.0.join("zero.json");
+    let run = |cap: &str, out: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_filedna"))
+            .args([&a, &b])
+            .arg("--max-ranges")
+            .arg(cap)
+            .arg("--output")
+            .arg(out)
+            .arg("--no-open")
+            .output()
+            .unwrap()
+    };
+    assert!(run("0", &out).status.success());
+    let json = fs::read_to_string(&out).unwrap();
+    assert!(json.contains(r#""changed_bytes":1"#));
+    assert!(json.contains(r#""ranges_total":2"#));
+    assert!(json.contains(r#""ranges":[]"#));
+    assert!(json.contains(r#""max_ranges":0"#));
+    let out = f.0.join("bad.json");
+    assert_eq!(run("4097", &out).status.code(), Some(2));
+    assert!(!out.exists());
+    assert_eq!(run("-1", &out).status.code(), Some(2));
+    assert!(!out.exists());
+}

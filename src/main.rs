@@ -1,4 +1,4 @@
-use filedna::{compare, to_json};
+use filedna::{compare_with_limit, to_json};
 use std::{
     env,
     fs::OpenOptions,
@@ -13,7 +13,7 @@ const MARKER: &str = "/*__FILEDNA_DATA__*/null";
 
 fn help() {
     println!(
-        "FileDNA {} | Local binary comparison\n\nUSAGE:\n    filedna [file-a file-b] [--output report.html|report.json] [--redact] [--no-open] [--wizard]\n    filedna --check file-a file-b\n\n--check compares without creating a report: exit 0 identical, 1 different, 2 error.\nWithout paths, FileDNA prompts for two files. With one path, it prompts for the candidate. --wizard prompts for privacy mode. No inputs are modified.\n--redact omits filenames and byte samples. JSON outputs are not opened automatically.\nThe report stays local but can include sensitive byte samples.\nComparison is offset-aligned, not semantic or edit-distance based.",
+        "FileDNA {} | Local binary comparison\n\nUSAGE:\n    filedna [file-a file-b] [--output report.html|report.json] [--redact] [--no-open] [--wizard] [--max-ranges N]\n    filedna --check file-a file-b\n\n--check compares without creating a report: exit 0 identical, 1 different, 2 error.\nWithout paths, FileDNA prompts for two files. With one path, it prompts for the candidate. --wizard prompts for privacy mode. No inputs are modified.\n--redact omits filenames and byte samples. JSON outputs are not opened automatically.\nThe report stays local but can include sensitive byte samples.\nComparison is offset-aligned, not semantic or edit-distance based.",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -24,6 +24,7 @@ struct Options {
     open: bool,
     redact: bool,
     check: bool,
+    max_ranges: usize,
     interactive: bool,
 }
 
@@ -52,6 +53,7 @@ fn parse() -> Result<Option<Options>, String> {
     let mut redact = false;
     let mut check = false;
     let mut wizard = false;
+    let mut max_ranges = None;
     let mut literal = false;
     while let Some(arg) = args.next() {
         if !literal && arg == "--" {
@@ -73,6 +75,20 @@ fn parse() -> Result<Option<Options>, String> {
             output = Some(PathBuf::from(
                 args.next().ok_or("--output requires a path")?,
             ));
+            continue;
+        }
+        if !literal && arg == "--max-ranges" {
+            if max_ranges.is_some() {
+                return Err("--max-ranges supplied more than once".into());
+            }
+            let value = args.next().ok_or("--max-ranges requires 0..=4096")?;
+            max_ranges = Some(
+                value
+                    .to_str()
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .filter(|&v| v <= 4096)
+                    .ok_or("--max-ranges requires 0..=4096")?,
+            );
             continue;
         }
         if !literal && arg == "--wizard" {
@@ -152,6 +168,7 @@ fn parse() -> Result<Option<Options>, String> {
         open,
         redact,
         check,
+        max_ranges: max_ranges.unwrap_or(256),
         interactive,
     }))
 }
@@ -281,7 +298,7 @@ fn run() -> Result<ExitCode, String> {
     validate_path(&o.a)?;
     validate_path(&o.b)?;
     if o.check {
-        let c = compare(&o.a, &o.b).map_err(|e| format!("Comparison failed: {e}"))?;
+        let c = compare_with_limit(&o.a, &o.b, 0).map_err(|e| format!("Comparison failed: {e}"))?;
         let same = c.changed_bytes == 0 && c.added_bytes == 0 && c.removed_bytes == 0;
         println!("{}", if same { "Identical" } else { "Different" });
         return Ok(if same {
@@ -301,7 +318,8 @@ fn run() -> Result<ExitCode, String> {
         return Err("Report must have an .html or .json extension".into());
     }
     println!("Comparing selected files, please wait...");
-    let mut result = compare(&o.a, &o.b).map_err(|e| format!("Comparison failed: {e}"))?;
+    let mut result = compare_with_limit(&o.a, &o.b, o.max_ranges)
+        .map_err(|e| format!("Comparison failed: {e}"))?;
     if o.redact {
         result.redact();
     }

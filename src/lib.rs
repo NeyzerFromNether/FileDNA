@@ -18,6 +18,7 @@ pub struct Comparison {
     /// Longest same-kind nonidentical run, including unretained ranges.
     pub longest_diff_run: u64,
     pub ranges_total: u64,
+    pub max_ranges: usize,
     pub ranges_truncated: bool,
     pub ranges: Vec<Range>,
     pub buckets: Vec<Bucket>,
@@ -43,6 +44,7 @@ pub struct Bucket {
 const BUFFER_SIZE: usize = 64 * 1024;
 const MAX_BUCKETS: u64 = 128;
 const MAX_RANGES: usize = 256;
+const MAX_SELECTABLE_RANGES: usize = 4096;
 const MAX_SAMPLE: usize = 32;
 
 use std::{
@@ -192,7 +194,7 @@ fn apply_span(
         c.longest_diff_run = c.longest_diff_run.max(*run_len);
         if *last != k {
             c.ranges_total += 1;
-            if c.ranges.len() < MAX_RANGES {
+            if c.ranges.len() < c.max_ranges {
                 c.ranges.push(Range {
                     offset,
                     length: 0,
@@ -202,8 +204,8 @@ fn apply_span(
                 });
             }
         }
-        // Once the first 256 runs are complete, store no further range samples.
-        if c.ranges_total <= MAX_RANGES as u64 {
+        // Once the configured preview runs are complete, store no further range samples.
+        if c.ranges_total <= c.max_ranges as u64 {
             let r = c.ranges.last_mut().expect("range exists");
             let sampled = r.length.min(MAX_SAMPLE as u64) as usize;
             append_hex(&mut r.a_hex, a, sampled);
@@ -232,6 +234,18 @@ fn apply_span(
 /// Checks lengths and modification times before/after. This catches ordinary concurrent
 /// changes but is not an atomic filesystem snapshot (timestamps may be restored or coarse).
 pub fn compare(a: &Path, b: &Path) -> io::Result<Comparison> {
+    compare_with_limit(a, b, MAX_RANGES)
+}
+
+/// Compare files with a caller-selected preview limit. Accepts 0..=4096,
+/// including zero to retain no hex samples. All aggregate counts remain exact.
+pub fn compare_with_limit(a: &Path, b: &Path, max_ranges: usize) -> io::Result<Comparison> {
+    if max_ranges > MAX_SELECTABLE_RANGES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "max_ranges must be 0..=4096",
+        ));
+    }
     let now = Instant::now();
     let (mut af, astamp) = open_checked(a)?;
     let (mut bf, bstamp) = open_checked(b)?;
@@ -263,6 +277,7 @@ pub fn compare(a: &Path, b: &Path) -> io::Result<Comparison> {
         last_diff_offset: None,
         longest_diff_run: 0,
         ranges_total: 0,
+        max_ranges,
         ranges_truncated: false,
         ranges: Vec::new(),
         buckets,
@@ -389,9 +404,9 @@ pub fn to_json(c: &Comparison) -> String {
     json_string(&mut s, &c.a_name);
     s.push_str(r#","b_name":"#);
     json_string(&mut s, &c.b_name);
-    write!(s,r#","a_size":{},"b_size":{},"equal_bytes":{},"changed_bytes":{},"added_bytes":{},"removed_bytes":{},"elapsed_ms":{},"ranges_total":{},"ranges_truncated":{},"first_diff_offset":{},"last_diff_offset":{},"longest_diff_run":{},"ranges":["#,
+    write!(s,r#","a_size":{},"b_size":{},"equal_bytes":{},"changed_bytes":{},"added_bytes":{},"removed_bytes":{},"elapsed_ms":{},"ranges_total":{},"max_ranges":{},"ranges_truncated":{},"first_diff_offset":{},"last_diff_offset":{},"longest_diff_run":{},"ranges":["#,
         c.a_size,c.b_size,c.equal_bytes,c.changed_bytes,c.added_bytes,c.removed_bytes,
-        c.elapsed_ms,c.ranges_total,c.ranges_truncated,
+        c.elapsed_ms,c.ranges_total,c.max_ranges,c.ranges_truncated,
         c.first_diff_offset.map_or_else(|| "null".into(), |v| v.to_string()),
         c.last_diff_offset.map_or_else(|| "null".into(), |v| v.to_string()),
         c.longest_diff_run).unwrap();
@@ -810,6 +825,42 @@ mod tests {
         );
     }
 
+    #[test]
+    fn bounded_previews_allow_zero_through_maximum() {
+        let mut f = Fixture::new();
+        let a = vec![0u8; 10_000];
+        let mut b = a.clone();
+        for i in (0..10_000).step_by(2) {
+            b[i] = 1;
+        }
+        let (p, q) = f.pair(&a, &b);
+        for cap in [0, 1, 13, 256, 4096] {
+            let c = compare_with_limit(&p, &q, cap).unwrap();
+            assert_totals(&c);
+            assert_eq!(c.max_ranges, cap);
+            assert_eq!(c.ranges.len(), cap);
+            assert_eq!(
+                (c.changed_bytes, c.ranges_total, c.longest_diff_run),
+                (5000, 5000, 1)
+            );
+            assert_eq!(
+                (c.first_diff_offset, c.last_diff_offset),
+                (Some(0), Some(9998))
+            );
+            assert!(c.ranges_truncated);
+            if cap > 0 {
+                assert_eq!(c.ranges.last().unwrap().offset, 2 * (cap as u64 - 1));
+            }
+            assert!(to_json(&c).contains(&format!(r#""max_ranges":{cap}"#)));
+        }
+        let c = compare(&p, &q).unwrap();
+        assert_eq!((c.max_ranges, c.ranges.len()), (256, 256));
+        let err = compare_with_limit(&p, &q, 4097).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        let same = compare_with_limit(&p, &p, 0).unwrap();
+        assert!(!same.ranges_truncated);
+        assert!(same.ranges.is_empty());
+    }
     #[test]
     fn length_change_after_open_is_rejected() {
         let mut f = Fixture::new();
