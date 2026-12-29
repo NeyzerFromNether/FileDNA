@@ -72,3 +72,32 @@ let redacted=fixture({...sample,redacted:true,a_name:"File A",b_name:"File B",ra
 assert.equal(redacted.E("privacyBadge").hidden,false);
 assert.match(redacted.E("sampleNote").textContent,/redacted/i);
 assert.equal(redacted.E("hexA").children.length,0);
+
+let min=fixture(sample);
+assert.equal(min.E("resetFilters").disabled,true);
+min.E("minLengthFilter").value="2";min.E("minLengthFilter").fire("input");
+assert.match(min.E("rangeFooter").textContent,/2 of 3/);
+assert.equal(min.E("sampleLength").textContent,"2 bytes");
+min.E("typeFilter").value="changed";min.E("typeFilter").fire("change");
+assert.match(min.E("rangeFooter").textContent,/1 of 3/);
+min.E("offsetFilter").value="5";min.E("offsetFilter").fire("input");
+min.E("map").children[1].fire("click");
+assert.match(min.E("rangeFooter").textContent,/1 of 3/);
+min.E("sortRanges").value="length";min.E("sortRanges").fire("change");
+min.E("minLengthFilter").value="-1";min.E("minLengthFilter").fire("input");
+assert.equal(min.E("minLengthFilter").attrs["aria-invalid"],"true");
+assert.match(min.E("rangeList").children[0].textContent,/valid minimum/i);
+assert.equal(min.E("emptyInspector").hidden,false);
+assert.equal(min.E("resetFilters").disabled,false);
+min.E("resetFilters").fire("click");
+assert.equal(min.E("minLengthFilter").value,"");
+assert.equal(min.E("offsetFilter").value,"");
+assert.equal(min.E("typeFilter").value,"all");
+assert.equal(min.E("sortRanges").value,"offset");
+assert.equal(min.E("minLengthFilter").attrs["aria-invalid"],"false");
+assert.equal(min.E("clearBucket").disabled,true);
+assert.match(min.E("rangeFooter").textContent,/3 of 3/);
+assert.equal(min.E("resetFilters").disabled,true);
+for(const v of ["+1","1.5","1e3","0x10","9007199254740993"]){min.E("minLengthFilter").value=v;min.E("minLengthFilter").fire("input");assert.equal(min.E("minLengthFilter").attrs["aria-invalid"],"true",v);}
+min.E("minLengthFilter").value="0";min.E("minLengthFilter").fire("input");assert.match(min.E("rangeFooter").textContent,/3 of 3/);
+console.log("PASS: minimum-length filter, combined filters, reset and invalid input.");

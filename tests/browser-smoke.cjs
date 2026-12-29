@@ -76,6 +76,15 @@ async function main() {
     assert.ok(await evaluate("document.querySelector('#sampleLength').textContent.includes('8,192')"));
     await evaluate("document.querySelector('#prevRange').click()");
     assert.ok(await evaluate("document.querySelector('#sampleLength').textContent.includes('16,384')"));
+    await evaluate("(()=>{const i=document.querySelector('#minLengthFilter');i.value='8192';i.dispatchEvent(new Event('input',{bubbles:true}));})()");
+    assert.equal(await evaluate("document.querySelectorAll('#rangeList button.row').length"),2);
+    await evaluate("(()=>{const i=document.querySelector('#minLengthFilter');i.value='-5';i.dispatchEvent(new Event('input',{bubbles:true}));})()");
+    assert.equal(await evaluate("document.querySelector('#minLengthFilter').getAttribute('aria-invalid')"),'true');
+    assert.equal(await evaluate("document.querySelectorAll('#rangeList button.row').length"),0);
+    await evaluate("document.querySelector('#resetFilters').click()");
+    assert.equal(await evaluate("document.querySelectorAll('#rangeList button.row').length"),8);
+    assert.equal(await evaluate("document.querySelector('#minLengthFilter').getAttribute('aria-invalid')"),'false');
+    assert.equal(await evaluate("document.querySelector('#sortRanges').value"),'offset');
     await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
     assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"),"mobile should not overflow horizontally");
     await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1080,deviceScaleFactor:1,mobile:false});
